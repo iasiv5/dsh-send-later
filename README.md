@@ -1,6 +1,6 @@
 # dsh-send-later
 
-[![CI](https://img.shields.io/github/actions/workflow/status/iasiv5/dsh-send-later/ci.yml?branch=main&label=CI)](https://github.com/iasiv5/dsh-send-later/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-send-later?label=npm)](https://www.npmjs.com/package/dsh-send-later) [![License](https://img.shields.io/github/license/iasiv5/dsh-send-later?label=License)](./LICENSE) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1%20verified-2563eb)](#%EF%B8%8F-%E5%B7%B2%E7%9F%A5%E9%99%90%E5%88%B6)
+[![CI](https://img.shields.io/github/actions/workflow/status/iasiv5/dsh-send-later/ci.yml?branch=main&label=CI)](https://github.com/iasiv5/dsh-send-later/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/dsh-send-later?label=npm)](https://www.npmjs.com/package/dsh-send-later) [![License](https://img.shields.io/github/license/iasiv5/dsh-send-later?label=License)](./LICENSE) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.2%20verified-2563eb)](#%EF%B8%8F-%E5%B7%B2%E7%9F%A5%E9%99%90%E5%88%B6)
 
 <p align="center"><b>延时发送</b> —— 为 DeepSeek Harness（DSH）打造的定时消息插件。<br>
 在输入框旁设定延时或指定时间，到点自动向当前会话发送一条消息（默认「继续」）。</p>
