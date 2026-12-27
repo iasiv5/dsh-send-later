@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.10（候选，未发版）
+
+Forward-compat for DSH 0.4.0: the injected schedule key follows the upstream Cordis associated-key rename, with a legacy fallback.
+
+- DSH 0.4.0 renames the associated-service key `remote.schedule` to `remote:schedule` (upstream cordis#383); the 0.4.0 compatibility layer still normalises the dotted form, but that shim is scheduled for removal. The composer control now races both inject keys: the colon key fires on 0.4.0+ hosts, the dotted key fires on 0.3.x hosts (where the colon key just idles as a pending effect), and on 0.4.0 both fire — an idempotence guard keeps exactly one full control. The scope reader accepts all three face shapes (colon key, property chain, dotted key).
+- No behaviour change on 0.3.x; the automation-task panel, redelivery and quota prefill are untouched.
+- Tests: three-host-mode inject mocks (dotted-only / colon-only / both-fire) plus no-cross-talk and empty-scope cases; suite 118/118.
+
 ## 0.2.9
 
 Housekeeping release: manifest metadata joins the dsh-m family-wide unification, README badges normalised.

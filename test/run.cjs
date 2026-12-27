@@ -43,23 +43,45 @@ let nextCatalog = async () => ({ ok: true, value: [] });
 let nextEdit = async (request) => { cancelCalls.push(request); return { ok: true, value: {} }; };
 
 // Fake client context: `scheduleFace` decides whether the remote.schedule face is mounted.
-function makeCtx(scheduleFace) {
+// hostMode 模拟三代宿主的 inject 调度（A2 迁移的判定面）：
+//   'legacy' — 0.3.x 宿主（cordis 4.2.0）：只有点键 remote.schedule 触发，
+//              冒号键永不触发（服务不存在，inject 静默挂起）；
+//   'colon'  — P19 移除后的下一代宿主：只有冒号键 remote:schedule 触发；
+//   'p19'    — 0.4.0 宿主：点键被 P19 规范化，两键都触发（真实 scope 形态：
+//              冒号键按请求键暴露 face，点键走属性链 scope.remote.schedule）。
+function makeCtx(scheduleFace, hostMode = 'legacy', faceByMode) {
   const registered = new Map();
   const disposers = [];
+  const dotFace = (faceByMode && faceByMode.dot) || {
+    create: (request) => next(request),
+    catalog: () => nextCatalog(),
+    edit: (request) => nextEdit(request),
+    run: (request) => { runCalls.push(request); return nextRun(); },
+  };
+  const colonFace = (faceByMode && faceByMode.colon) || {
+    create: (request) => next(request),
+    catalog: () => nextCatalog(),
+    edit: (request) => nextEdit(request),
+    run: (request) => { runCalls.push(request); return nextRun(); },
+  };
   const ctx = {
     remote: {
-      schedule: {
-        create: (request) => next(request),
-        catalog: () => nextCatalog(),
-        edit: (request) => nextEdit(request),
-        run: (request) => { runCalls.push(request); return nextRun(); },
-      },
+      schedule: dotFace,
     },
     effect(fn) { const d = fn(); disposers.push(d); return d; },
     locale: { register: () => () => {} },
     inject(keys, cb) {
-      // Hand the callback a scope exposing only the injected face, like the real Host does.
-      if (scheduleFace) { cb({ remote: { schedule: ctx.remote.schedule } }); return () => {}; }
+      if (!scheduleFace) return () => {};
+      if (hostMode === 'colon') {
+        if (keys.includes('remote:schedule')) cb({ 'remote:schedule': colonFace });
+        return () => {};
+      }
+      if (hostMode === 'p19') {
+        if (keys.includes('remote:schedule')) cb({ 'remote:schedule': colonFace });
+        if (keys.includes('remote.schedule')) cb({ remote: { schedule: dotFace } });
+        return () => {};
+      }
+      if (keys.includes('remote.schedule')) cb({ remote: { schedule: dotFace } });
       return () => {};
     },
     slots: {
@@ -110,6 +132,74 @@ check('cleanup: disposers remove the registration', () => {
   off.disposers.forEach((d) => d());
   assert.equal(off.registered.size, 0);
 });
+
+// ── A2（cordis#383）双 inject 竞速：三代宿主形态 ─────────────────────────────
+// 冒号键 scope 可读（0.4.0+/P19 移除后的下一代宿主形态）。
+{
+  const colonOnly = makeCtx(true, 'colon');
+  def.apply(colonOnly.ctx);
+  check('A2 colon host: schedule api wires the colon-scope face', () => {
+    const api = colonOnly.registered.get('send-later').inject('s');
+    assert.equal(typeof api.schedule, 'function');
+    assert.equal(typeof api.listCatalog, 'function');
+  });
+  colonOnly.disposers.forEach((d) => d());
+}
+// 点键 scope 可读（0.3.x 宿主形态：冒号键永不触发，inject 静默挂起无害）。
+{
+  const dotOnly = makeCtx(true, 'dot-legacy');
+  // 'dot-legacy' 走默认 legacy 分支：仅点键触发。
+  def.apply(dotOnly.ctx);
+  const slotDot = dotOnly.registered.get('send-later');
+  check('A2 dot host (0.3.x): full registration appears via the legacy remote.schedule key', () => {
+    assert.equal(typeof slotDot.inject('s').schedule, 'function');
+  });
+  dotOnly.disposers.forEach((d) => d());
+}
+// 0.4.0 P19 宿主：两键都触发，attach 幂等去重——full 控件恰注册一次。
+{
+  const p19 = makeCtx(true, 'p19');
+  def.apply(p19.ctx);
+  check('A2 p19 host: exactly one registration when both inject keys fire', () => {
+    assert.equal(p19.registered.size, 1);
+    assert.equal(p19.registered.get('send-later').name, 'conversation.input.right');
+  });
+  p19.disposers.forEach((d) => d());
+}
+// 互不串扰：冒号键与点键各持不同 face stub 时，先触发者的 face 被使用、
+// 另一个不被读（幂等守卫挡住第二次 attach），且 api 无 face 时绝不 attach。
+{
+  const faceColon = { create: () => { throw new Error('colon face used'); }, catalog: async () => ({ ok: true, value: [] }), edit: async () => ({ ok: true, value: {} }), run: async () => ({ ok: true, value: {} }) };
+  const faceDot = { create: (request) => next(request), catalog: () => nextCatalog(), edit: (request) => nextEdit(request), run: (request) => { runCalls.push(request); return nextRun(); } };
+  const mixed = makeCtx(true, 'p19', { colon: faceColon, dot: faceDot });
+  def.apply(mixed.ctx);
+  const slotMixed = mixed.registered.get('send-later');
+  check('A2 no cross-talk: exactly one face wins, the other scope is ignored', () => {
+    assert.equal(mixed.registered.size, 1);
+    // 冒号 scope 先触发 → colon face 被固定进 api；点键 scope 的 face 不得替换它
+    // （幂等守卫）。schedule 调用走 faceColon（create 抛错即证明用的是它）。
+    let usedColon = false;
+    try { slotMixed.inject('s').schedule({}); } catch (error) { usedColon = String(error.message).includes('colon face used'); }
+    assert.equal(usedColon, true);
+  });
+  mixed.disposers.forEach((d) => d());
+}
+// face 缺席但键命中：scope 里拿不到 face（undefined api）时不得 attach（不换掉
+// placeholder，不注册空 api 控件）。
+{
+  const emptyScope = makeCtx(true, 'colon-empty');
+  // 复用 colon 模式但 face 置空：直接构造一个 face 缺失的宿主形态。
+  emptyScope.ctx.inject = function inject(keys, cb) {
+    if (keys.includes('remote:schedule')) cb({}); // 键命中但 scope 无 face
+    return () => {};
+  };
+  def.apply(emptyScope.ctx);
+  check('A2 empty scope: placeholder stays, no full control is registered', () => {
+    const entry = emptyScope.registered.get('send-later');
+    assert.equal(entry.inject('s').schedule, undefined);
+  });
+  emptyScope.disposers.forEach((d) => d());
+}
 
 // Scenario A: schedule face present → the placeholder is swapped for the full control.
 const on = makeCtx(true);

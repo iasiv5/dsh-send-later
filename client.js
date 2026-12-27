@@ -1053,11 +1053,23 @@ window.__ModuleLoader__.load({
             inject: () => ({}),
           }, InertControl));
           let disposeFull;
-          const undoInject = ctx.inject(['remote.schedule'], (scope) => {
-            if (disposeFull) return;
+          // A2（上游 cordis#383，DSH 0.4.0 起）：关联服务键分隔符 . → :，
+          // `remote.schedule` 正名为 `remote:schedule`。0.4.0 宿主的 P19 兼容层
+          // 暂时把点形态规范化为冒号形态（不告警），但该兼容将在后续破坏性
+          // 发布中移除；0.3.x 宿主（cordis 4.2.0）只有点形态。双 inject 竞速
+          // 同时覆盖三代宿主：冒号键在 0.4.0+ 触发、在 0.3.x 宿主上因服务
+          // 永不出现而静默挂起（cordis 的正常等待语义，零副作用）；点键在
+          // 0.3.x 原生触发、在 0.4.0 经 P19 规范化同样触发（attach 幂等守卫
+          // 去重）；P19 移除后的下一代宿主上点键挂起、冒号键触发。face 读取
+          // 走三形态提取（冒号键 / 属性链 / 点键），与键形态一一对应。
+          const extractScheduleApi = (scope) =>
+            (scope && scope['remote:schedule'])
+            || (scope && scope.remote && scope.remote.schedule)
+            || (scope && scope['remote.schedule']);
+          const attachFull = (api) => {
+            if (disposeFull || !api) return;
             // Access the face through the inject scope: touching ctx.remote.schedule here
             // would throw "cannot get property ... without inject" (strict Local getters).
-            const api = (scope && scope.remote && scope.remote.schedule) || (scope && scope['remote.schedule']);
             disposePlaceholder();
             disposeFull = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
               name: 'conversation.input.right',
@@ -1074,11 +1086,15 @@ window.__ModuleLoader__.load({
                 fetchQuota: () => fetchGlm5hQuota(),
               }),
             }, SendLater));
-          });
+          };
+          const undoColonInject = ctx.inject(['remote:schedule'], (scope) => attachFull(extractScheduleApi(scope)));
+          const undoDotInject = ctx.inject(['remote.schedule'], (scope) => attachFull(extractScheduleApi(scope)));
           return () => {
-            if (typeof undoInject === 'function') undoInject();
+            if (typeof undoColonInject === 'function') undoColonInject();
+            if (typeof undoDotInject === 'function') undoDotInject();
             disposePlaceholder();
             if (disposeFull) disposeFull();
+            disposeFull = undefined;
           };
         }, 'send-later: composer control');
       },
